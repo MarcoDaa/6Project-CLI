@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.1
+
+- Run CI tests natively on Linux and Windows and cross-compile both macOS architectures on Linux, avoiding dependence on the GitHub macOS runner queue.
+
 ## v0.1.0
 
 - Initial cross-platform 6Project API client for Linux, Windows, and macOS.

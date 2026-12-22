@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/MarcoDaa/6Project-CLI/internal/client"
 	"github.com/MarcoDaa/6Project-CLI/internal/config"
 	"github.com/MarcoDaa/6Project-CLI/internal/updater"
@@ -92,8 +94,8 @@ func execute(args []string) error {
 }
 
 func configure() error {
-	if !isTerminal() {
-		return errors.New("configure requires an interactive terminal; use auth login --token-file for scripted setup")
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errors.New("configure requires an interactive terminal; use auth login --token-file or --token-stdin for scripted setup")
 	}
 	reader := bufio.NewReader(os.Stdin)
 	read := func(label, fallback string) (string, error) {
@@ -127,26 +129,18 @@ func configure() error {
 	if !strings.HasSuffix(apiBase, "/api/v1") {
 		apiBase += "/api/v1"
 	}
-	tokenPath, err := read("Path to the API token file", "")
-	if err != nil || tokenPath == "" {
-		if err != nil {
-			return err
-		}
-		return errors.New("token file path is required; the token itself is not echoed")
-	}
-	if strings.HasPrefix(tokenPath, "~") {
-		home, homeErr := os.UserHomeDir()
-		if homeErr == nil {
-			tokenPath = home + strings.TrimPrefix(tokenPath, "~")
-		}
-	}
-	tokenBytes, err := os.ReadFile(tokenPath)
+	fmt.Print("API token (paste; input hidden): ")
+	tokenBytes, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Println()
 	if err != nil {
 		return err
 	}
 	token := strings.TrimSpace(string(tokenBytes))
+	for i := range tokenBytes {
+		tokenBytes[i] = 0
+	}
 	if token == "" {
-		return errors.New("token file is empty")
+		return errors.New("API token is required")
 	}
 	c, err := client.New(apiBase, username, token)
 	if err != nil {

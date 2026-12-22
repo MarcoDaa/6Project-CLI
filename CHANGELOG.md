@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.2
+
+- Simplify `6project configure`: paste the API token directly into a hidden prompt, with no temporary token file required.
+
 ## v0.1.1
 
 - Run CI tests natively on Linux and Windows and cross-compile both macOS architectures on Linux, avoiding dependence on the GitHub macOS runner queue.

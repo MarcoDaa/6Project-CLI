@@ -79,7 +79,7 @@ The binary is self-contained; Go is only needed to build it.
 1. Sign in to the 6Project user dashboard at <https://users.6project.org>.
 2. Open **API**, create a token, and grant only the write scopes you need. Read scopes are available for account, tunnel, VPN, BGP, rDNS, status, and diagnostics.
 3. Copy the token when it is shown. It cannot be displayed again. Revoke it from the dashboard if it is lost.
-4. Authenticate the CLI. Do not put the token directly in a command argument or shell history.
+4. Run `6project configure` and paste the token at its hidden prompt. You do not need to create a token file, and the token is not echoed or placed in shell history.
 
 Read the token from a protected file:
 
@@ -143,7 +143,7 @@ Run `6project help` for the built-in command summary.
 | `6project rdns nameservers show` | Show the reverse-zone delegation for an active 6Project pool-owned routed /48 |
 | `6project rdns nameservers set --servers NS1,NS2[,NS3,NS4]` | Queue a nameserver delegation/update for an eligible pool-owned /48 |
 | `6project rdns nameservers delete` | Queue removal of the pool-owned /48 nameserver delegation |
-| `6project configure` | Guided setup: username, API URL, and local token-file path |
+| `6project configure` | Guided setup: username, API URL, and hidden direct token entry |
 | `6project update` | Verify and install the latest checksum-verified GitHub release |
 
 All write operations require their matching API scope. API-side eligibility checks still apply. Routed /48 nameserver delegation is available only for an active 6Project pool-owned /48; customer-owned Bring Your Space prefixes remain excluded and must be managed by their holder. Routed Prefix ordering, payment and transport workflows remain dashboard-only.
@@ -180,7 +180,7 @@ The `vpn link` command prints only HTTPS links on a `6project.org` hostname. It 
 - API `429` responses are shown with their server message. The CLI does not retry blindly or evade rate limits.
 - VPN configuration links are credentials in practice. Do not paste them into public issues or logs.
 - Local config contains the API token. Restrict access to the OS account and revoke the token if the machine or file is exposed.
-- `6project configure` asks for the dashboard username and an API URL prefilled with `https://api.6project.org`; it then asks for a local token-file path and verifies `/me` before saving. The URL is normalized to `/api/v1`.
+- `6project configure` asks for the dashboard username and an API URL prefilled with `https://api.6project.org`, then reads a pasted token without echoing it. It verifies `/me` before saving. The URL is normalized to `/api/v1`. For scripted setup, `auth login --token-file` and `auth login --token-stdin` remain available.
 - On interactive launches, the CLI checks GitHub Releases at most once per 24 hours and prints an update notice when a newer tagged release is available. Use `6project update` to download the matching OS/architecture binary, validate its SHA-256 against the release `checksums.txt`, then replace the executable. Releases are produced by the repository workflow when a `v*` tag is pushed.
 - Release checksums are published beside their binaries over HTTPS. They detect corruption and mismatched assets; they are not a separately signed release attestation.
 - During operations, terminal mode shows a short request spinner and checkpoint status. It reports what the API returned and does not claim a backend provisioning checkpoint that the API did not provide.

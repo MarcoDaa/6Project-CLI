@@ -1,6 +1,24 @@
 package main
 
-import "testing"
+import (
+	"runtime/debug"
+	"testing"
+)
+
+func TestResolveVersionUsesLinkedOrModuleVersion(t *testing.T) {
+	info := &debug.BuildInfo{Main: debug.Module{Version: "v0.1.4"}}
+	if got := resolveVersion("v0.1.3", info); got != "v0.1.3" {
+		t.Fatalf("linked version got %q, want v0.1.3", got)
+	}
+	if got := resolveVersion("dev", info); got != "v0.1.4" {
+		t.Fatalf("module version got %q, want v0.1.4", got)
+	}
+	for _, info := range []*debug.BuildInfo{nil, {Main: debug.Module{Version: "(devel)"}}, {Main: debug.Module{}}} {
+		if got := resolveVersion("dev", info); got != "dev" {
+			t.Fatalf("development version got %q, want dev", got)
+		}
+	}
+}
 
 func TestVPNLinkHostValidation(t *testing.T) {
 	for _, url := range []string{"https://tb.de.6project.org/profile.zip", "https://6project.org/file.ovpn"} {

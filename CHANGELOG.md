@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.4
+
+- Detect the tagged module version for `go install`, preventing false update notices and making version comparisons accurate.
+
 ## v0.1.3
 
 - Use the README's current ASCII logo in the terminal banner.

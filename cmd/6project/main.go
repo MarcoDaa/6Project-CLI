@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +25,22 @@ const defaultAPI = "https://api.6project.org/api/v1"
 const defaultAPIHost = "https://api.6project.org"
 
 var version = "dev"
+
+func init() {
+	version = resolveVersion(version, buildInfo())
+}
+
+func buildInfo() *debug.BuildInfo {
+	info, _ := debug.ReadBuildInfo()
+	return info
+}
+
+func resolveVersion(linked string, info *debug.BuildInfo) string {
+	if linked != "dev" || info == nil || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return linked
+	}
+	return info.Main.Version
+}
 
 func main() {
 	if err := execute(os.Args[1:]); err != nil {

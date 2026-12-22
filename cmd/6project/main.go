@@ -63,8 +63,8 @@ func execute(args []string) error {
 		}
 	}
 	args = filtered
+	showUpdateNotice()
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		showUpdateNotice(jsonOutput)
 		help()
 		return nil
 	}
@@ -78,7 +78,6 @@ func execute(args []string) error {
 	if args[0] == "update" {
 		return updater.Install(version)
 	}
-	showUpdateNotice(jsonOutput)
 	if isTerminal() && !jsonOutput && os.Getenv("6PROJECT_NO_BANNER") == "" {
 		banner()
 	}
@@ -96,10 +95,7 @@ func execute(args []string) error {
 	return command(c, args, jsonOutput, yes)
 }
 
-func showUpdateNotice(jsonOutput bool) {
-	if jsonOutput || !isTerminal() {
-		return
-	}
+func showUpdateNotice() {
 	if latest, err := updater.Check(version); err == nil && latest != "" {
 		fmt.Fprintf(os.Stderr, "Update available: %s (installed: %s). Run `6project update` to install it.\n", latest, version)
 	}

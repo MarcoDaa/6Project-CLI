@@ -88,7 +88,7 @@ func Check(current string) (string, error) {
 	if data, readErr := os.ReadFile(cachePath); readErr == nil {
 		var saved cache
 		if json.Unmarshal(data, &saved) == nil && saved.Latest != "" {
-			maxAge := 24 * time.Hour
+			maxAge := 5 * time.Minute
 			if saved.Latest == "none" {
 				maxAge = 10 * time.Minute
 			}

@@ -2,11 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MarcoDaa/6Project-CLI/internal/client"
 )
@@ -23,6 +27,43 @@ func TestResolveVersionUsesLinkedOrModuleVersion(t *testing.T) {
 		if got := resolveVersion("dev", info); got != "dev" {
 			t.Fatalf("development version got %q, want dev", got)
 		}
+	}
+}
+
+func TestUpdateNoticeAppearsFromCacheWithoutTTY(t *testing.T) {
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	cacheDir := filepath.Join(configHome, "6project")
+	if err := os.MkdirAll(cacheDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cacheData, err := json.Marshal(map[string]any{"checked_at": time.Now().UTC(), "latest": "v0.2.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "update-check.json"), cacheData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldVersion := version
+	version = "v0.1.0"
+	t.Cleanup(func() { version = oldVersion })
+	oldStderr := os.Stderr
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = writer
+	t.Cleanup(func() { os.Stderr = oldStderr })
+	showUpdateNotice()
+	_ = writer.Close()
+	os.Stderr = oldStderr
+	output, err := io.ReadAll(reader)
+	_ = reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), "Update available: v0.2.0") {
+		t.Fatalf("cached update notice missing: %q", output)
 	}
 }
 

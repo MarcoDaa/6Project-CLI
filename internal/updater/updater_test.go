@@ -1,8 +1,12 @@
 package updater
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestVersionComparison(t *testing.T) {
@@ -15,6 +19,28 @@ func TestVersionComparison(t *testing.T) {
 	for _, tc := range cases {
 		if got := newer(tc.latest, tc.current); got != tc.want {
 			t.Errorf("newer(%q,%q)=%v want %v", tc.latest, tc.current, got, tc.want)
+		}
+	}
+}
+
+func TestCheckKeepsAnnouncingCachedUpdateOnEveryInvocation(t *testing.T) {
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	cacheDir := filepath.Join(configHome, "6project")
+	if err := os.MkdirAll(cacheDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := json.Marshal(cache{CheckedAt: time.Now().UTC(), Latest: "v0.2.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "update-check.json"), saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		latest, err := Check("v0.1.0")
+		if err != nil || latest != "v0.2.0" {
+			t.Fatalf("check %d returned latest=%q err=%v; want cached v0.2.0", i+1, latest, err)
 		}
 	}
 }

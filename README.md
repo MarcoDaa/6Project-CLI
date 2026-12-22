@@ -7,12 +7,12 @@
 <p align="center"><a href="https://6project.org">https://6project.org</a> · Linux · Windows · macOS</p>
 
 ```text
-_____                    _           __
-  / ___/____  _________    (_)__  _____/ /_
- / __ \/ __ \/ ___/ __ \  / / _ \/ ___/ __/
-/ /_/ / /_/ / /  / /_/ / / /  __/ /__/ /_
-\____/ .___/_/   \____/_/ /\___/\___/\__/
-    /_/              /___/
+   _____ ____               _           __     _   __     __                      __
+  / ___// __ \_________    (_)__  _____/ /_   / | / /__  / /__      ______  _____/ /_______
+ / __ \/ /_/ / ___/ __ \  / / _ \/ ___/ __/  /  |/ / _ \/ __/ | /| / / __ \/ ___/ //_/ ___/
+/ /_/ / ____/ /  / /_/ / / /  __/ /__/ /_   / /|  /  __/ /_ | |/ |/ / /_/ / /  / ,< (__  )
+\____/_/   /_/   \____/_/ /\___/\___/\__/  /_/ |_/\___/\__/ |__/|__/\____/_/  /_/|_/____/
+                     /___/
 ```
 
 6Project CLI is a small, cross-platform Go client for the authenticated 6Project user API. It provides readable terminal output for account, tunnel, VPN, BGP, and reverse-DNS operations, including access to the VPN configuration link returned for the signed-in account.

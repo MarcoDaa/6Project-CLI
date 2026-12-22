@@ -47,6 +47,7 @@ func execute(args []string) error {
 	}
 	args = filtered
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		showUpdateNotice(jsonOutput)
 		help()
 		return nil
 	}
@@ -60,22 +61,7 @@ func execute(args []string) error {
 	if args[0] == "update" {
 		return updater.Install(version)
 	}
-	if !jsonOutput && isTerminal() {
-		if latest, err := updater.Check(version); err == nil && latest != "" {
-			fmt.Fprintf(os.Stderr, "Update available: %s (installed: %s). Run `6project update`.\n", latest, version)
-		}
-	}
-	if args[0] == "configure" {
-		return configure()
-	}
-	if args[0] == "update" {
-		return updater.Install(version)
-	}
-	if !jsonOutput && isTerminal() {
-		if latest, err := updater.Check(version); err == nil && latest != "" {
-			fmt.Fprintf(os.Stderr, "Update available: %s (installed: %s). Run `6project update`.\n", latest, version)
-		}
-	}
+	showUpdateNotice(jsonOutput)
 	if isTerminal() && !jsonOutput && os.Getenv("6PROJECT_NO_BANNER") == "" {
 		banner()
 	}
@@ -91,6 +77,15 @@ func execute(args []string) error {
 		return err
 	}
 	return command(c, args, jsonOutput, yes)
+}
+
+func showUpdateNotice(jsonOutput bool) {
+	if jsonOutput || !isTerminal() {
+		return
+	}
+	if latest, err := updater.Check(version); err == nil && latest != "" {
+		fmt.Fprintf(os.Stderr, "Update available: %s (installed: %s). Run `6project update` to install it.\n", latest, version)
+	}
 }
 
 func configure() error {
@@ -734,12 +729,12 @@ func help() {
 }
 
 func banner() {
-	logo := `_____                    _           __
-  / ___/____  _________    (_)__  _____/ /_
- / __ \/ __ \/ ___/ __ \  / / _ \/ ___/ __/
-/ /_/ / /_/ / /  / /_/ / / /  __/ /__/ /_
-\____/ .___/_/   \____/_/ /\___/\___/\__/
-    /_/              /___/`
+	logo := `      _____ ____               _           __     _   __     __                      __
+     / ___// __ \_________    (_)__  _____/ /_   / | / /__  / /__      ______  _____/ /_______
+    / __ \/ /_/ / ___/ __ \  / / _ \/ ___/ __/  /  |/ / _ \/ __/ | /| / / __ \/ ___/ //_/ ___/
+   / /_/ / ____/ /  / /_/ / / /  __/ /__/ /_   / /|  /  __/ /_ | |/ |/ / /_/ / /  / ,< (__  )
+   \____/_/   /_/   \____/_/ /\___/\___/\__/  /_/ |_/\___/\__/ |__/|__/\____/_/  /_/|_/____/
+                        /___/`
 	if isTerminal() {
 		fmt.Println(style(logo, "\x1b[1;36m"))
 	} else {

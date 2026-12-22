@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.3
+
+- Use the README's current ASCII logo in the terminal banner.
+- Show the update notice before help output when `6project` or `6project help` is run interactively.
+
 ## v0.1.2
 
 - Simplify `6project configure`: paste the API token directly into a hidden prompt, with no temporary token file required.

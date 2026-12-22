@@ -180,6 +180,430 @@ func configure() error {
 	return nil
 }
 
+type statusAvailability struct {
+	Availability    *float64 `json:"availability"`
+	Checks          int      `json:"checks"`
+	FailedChecks    int      `json:"failed_checks"`
+	DowntimeSeconds int      `json:"downtime_seconds"`
+	CoveragePct     *float64 `json:"coverage_pct"`
+}
+
+type statusService struct {
+	Name         string                        `json:"name"`
+	Status       string                        `json:"status"`
+	Order        int                           `json:"order"`
+	Availability map[string]statusAvailability `json:"availability,omitempty"`
+}
+
+type statusIncident struct {
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	StartedAt string `json:"started_at,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
+type statusMaintenance struct {
+	Name           string `json:"name"`
+	Status         string `json:"status"`
+	ScheduledStart string `json:"scheduled_start,omitempty"`
+	ScheduledEnd   string `json:"scheduled_end,omitempty"`
+}
+
+type personalBGPStatus struct {
+	Status string `json:"status"`
+	ASN    string `json:"asn,omitempty"`
+	Output string `json:"output,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type personalServiceStatus struct {
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+	Output string `json:"output,omitempty"`
+}
+
+type personalTunnelStatus struct {
+	personalServiceStatus
+	Type     string `json:"type,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
+}
+
+type personalVPNStatus struct {
+	personalServiceStatus
+	Method      string `json:"method,omitempty"`
+	DownloadURL string `json:"download_url,omitempty"`
+}
+
+type statusView struct {
+	Overall        string               `json:"overall"`
+	UpdatedAt      string               `json:"updated_at,omitempty"`
+	Services       []statusService      `json:"services"`
+	Incidents      []statusIncident     `json:"incidents"`
+	Maintenances   []statusMaintenance  `json:"maintenances"`
+	LookingGlass   string               `json:"looking_glass"`
+	PersonalPOP    string               `json:"personal_pop,omitempty"`
+	PersonalTunnel personalTunnelStatus `json:"personal_tunnel"`
+	PersonalBGP    personalBGPStatus    `json:"personal_bgp"`
+	PersonalVPN    personalVPNStatus    `json:"personal_vpn"`
+}
+
+func loadStatus(c *client.Client) (statusView, error) {
+	var view statusView
+	data, _, err := c.Request("GET", "/status", nil)
+	if err != nil {
+		return view, err
+	}
+	var response struct {
+		Data struct {
+			Overall struct {
+				Status      string `json:"status"`
+				Label       string `json:"label"`
+				GeneratedAt string `json:"generated_at"`
+			} `json:"overall"`
+			Components   []statusService     `json:"components"`
+			Incidents    []statusIncident    `json:"incidents"`
+			Maintenances []statusMaintenance `json:"maintenances"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return view, errors.New("invalid network status response")
+	}
+	view.Overall = response.Data.Overall.Label
+	if view.Overall == "" {
+		view.Overall = statusLabel(response.Data.Overall.Status)
+	}
+	if view.Overall == "" {
+		view.Overall = "Unknown"
+	}
+	view.UpdatedAt = response.Data.Overall.GeneratedAt
+	view.Services = response.Data.Components
+	sort.SliceStable(view.Services, func(i, j int) bool { return view.Services[i].Order < view.Services[j].Order })
+	view.Incidents = response.Data.Incidents
+	view.Maintenances = response.Data.Maintenances
+	view.LookingGlass = "https://lg.6project.org"
+	view.PersonalTunnel.Status = "Not configured for this account"
+	view.PersonalBGP.Status = "Not enabled for this account"
+	view.PersonalVPN.Status = "Not enabled for this account"
+
+	// Account service reads are scoped to this authenticated user. Operational
+	// checks are only run for services that the account currently has enabled.
+	tunnelData, _, tunnelErr := c.Request("GET", "/tunnel", nil)
+	if tunnelErr != nil {
+		view.PersonalTunnel = personalTunnelStatus{personalServiceStatus: personalServiceStatus{Status: "Unavailable", Detail: tunnelErr.Error()}}
+	} else {
+		var tunnelResponse struct {
+			Data struct {
+				Type     string `json:"tunnel_type"`
+				Endpoint string `json:"endpoint"`
+				POP      string `json:"server_pop"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(tunnelData, &tunnelResponse); err != nil {
+			view.PersonalTunnel.Status = "Unavailable"
+			view.PersonalTunnel.Detail = "invalid account tunnel response"
+		} else {
+			view.PersonalPOP = tunnelResponse.Data.POP
+			if strings.TrimSpace(tunnelResponse.Data.Type) == "" {
+				view.PersonalTunnel.Status = "Not configured for this account"
+			} else {
+				view.PersonalTunnel.Type = tunnelResponse.Data.Type
+				view.PersonalTunnel.Endpoint = tunnelResponse.Data.Endpoint
+				view.PersonalTunnel.Status = "Configured · checking your tunnel on its POP"
+				checkData, _, checkErr := c.Request("POST", "/tunnel/status", map[string]any{})
+				if checkErr != nil {
+					view.PersonalTunnel.Status = "Check unavailable"
+					view.PersonalTunnel.Detail = checkErr.Error()
+				} else {
+					var checkResponse struct {
+						Data struct {
+							Output string `json:"output"`
+						} `json:"data"`
+					}
+					if err := json.Unmarshal(checkData, &checkResponse); err != nil {
+						view.PersonalTunnel.Status = "Check unavailable"
+						view.PersonalTunnel.Detail = "invalid personal tunnel status response"
+					} else {
+						view.PersonalTunnel.Status = "Checked on your assigned POP"
+						view.PersonalTunnel.Output = checkResponse.Data.Output
+					}
+				}
+			}
+		}
+	}
+	if view.PersonalPOP != "" {
+		filterStatusForPOP(&view, view.PersonalPOP)
+	} else {
+		view.Overall = "POP status unavailable"
+		view.Services = nil
+		view.Incidents = nil
+		view.Maintenances = nil
+	}
+
+	vpnData, _, vpnErr := c.Request("GET", "/vpn", nil)
+	if vpnErr != nil {
+		view.PersonalVPN = personalVPNStatus{personalServiceStatus: personalServiceStatus{Status: "Unavailable", Detail: vpnErr.Error()}}
+	} else {
+		var vpnResponse struct {
+			Data struct {
+				Enabled     bool   `json:"enabled"`
+				Method      string `json:"method"`
+				DownloadURL string `json:"download_url"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(vpnData, &vpnResponse); err != nil {
+			view.PersonalVPN.Status = "Unavailable"
+			view.PersonalVPN.Detail = "invalid account VPN response"
+		} else if vpnResponse.Data.Enabled {
+			view.PersonalVPN.Status = "Enabled"
+			view.PersonalVPN.Method = vpnResponse.Data.Method
+			if safeVPNLink(vpnResponse.Data.DownloadURL) {
+				view.PersonalVPN.DownloadURL = vpnResponse.Data.DownloadURL
+			}
+		} else {
+			view.PersonalVPN.Status = "Not enabled for this account"
+		}
+	}
+
+	bgpData, _, bgpErr := c.Request("GET", "/bgp", nil)
+	if bgpErr != nil {
+		view.PersonalBGP = personalBGPStatus{Status: "Unavailable", Detail: bgpErr.Error()}
+		return view, nil
+	}
+	var bgpResponse struct {
+		Data struct {
+			ASN     string `json:"asn"`
+			Enabled bool   `json:"enabled"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(bgpData, &bgpResponse); err != nil {
+		view.PersonalBGP = personalBGPStatus{Status: "Unavailable", Detail: "invalid account BGP response"}
+		return view, nil
+	}
+	if !bgpResponse.Data.Enabled || bgpResponse.Data.ASN == "" {
+		view.PersonalBGP = personalBGPStatus{Status: "Not enabled for this account", ASN: bgpResponse.Data.ASN}
+		return view, nil
+	}
+	view.PersonalBGP = personalBGPStatus{Status: "Enabled · checking your POP session", ASN: bgpResponse.Data.ASN}
+	checkData, _, checkErr := c.Request("POST", "/bgp/status", map[string]any{})
+	if checkErr != nil {
+		view.PersonalBGP.Status = "Check unavailable"
+		view.PersonalBGP.Detail = checkErr.Error()
+		return view, nil
+	}
+	var checkResponse struct {
+		Data struct {
+			Output string `json:"output"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(checkData, &checkResponse); err != nil {
+		view.PersonalBGP.Status = "Check unavailable"
+		view.PersonalBGP.Detail = "invalid personal BGP status response"
+		return view, nil
+	}
+	view.PersonalBGP.Status = "Checked on your assigned POP"
+	view.PersonalBGP.Output = checkResponse.Data.Output
+	return view, nil
+}
+
+func filterStatusForPOP(view *statusView, pop string) {
+	location := strings.TrimSpace(pop)
+	if parts := strings.Split(location, " - "); len(parts) > 1 {
+		location = strings.TrimSpace(parts[len(parts)-1])
+	}
+	needle := strings.ToLower(location)
+	filtered := make([]statusService, 0, len(view.Services))
+	popStatus := "Unknown"
+	for _, service := range view.Services {
+		name := strings.ToLower(service.Name)
+		if needle != "" && strings.Contains(name, needle) {
+			filtered = append(filtered, service)
+			popStatus = statusLabel(service.Status)
+		}
+	}
+	view.Services = filtered
+	if popStatus != "Unknown" {
+		view.Overall = popStatus
+	} else {
+		view.Overall = "POP status unavailable"
+	}
+	incidents := make([]statusIncident, 0, len(view.Incidents))
+	for _, incident := range view.Incidents {
+		if needle != "" && strings.Contains(strings.ToLower(incident.Name), needle) {
+			incidents = append(incidents, incident)
+		}
+	}
+	view.Incidents = incidents
+	maintenance := make([]statusMaintenance, 0, len(view.Maintenances))
+	for _, item := range view.Maintenances {
+		if needle != "" && strings.Contains(strings.ToLower(item.Name), needle) {
+			maintenance = append(maintenance, item)
+		}
+	}
+	view.Maintenances = maintenance
+}
+
+func statusLabel(raw string) string {
+	normalized := strings.TrimSpace(raw)
+	switch strings.ToUpper(normalized) {
+	case "UP", "OPERATIONAL":
+		return "Operational"
+	case "DEGRADED":
+		return "Degraded"
+	case "DISRUPTED":
+		return "Disrupted"
+	case "DOWN":
+		return "Outage"
+	case "NOTICE", "MAINTENANCE", "UNDER_MAINTENANCE", "UNDERMAINTENANCE":
+		return "Maintenance"
+	case "ONGOING", "INVESTIGATING", "IDENTIFIED", "MONITORING":
+		return strings.ToLower(normalized[:1]) + strings.ToLower(normalized[1:])
+	case "RESOLVED", "FIXED":
+		return "Restored"
+	case "COMPLETED", "CLOSED":
+		return "Closed"
+	default:
+		return "Unknown"
+	}
+}
+
+func printStatus(view statusView, jsonOutput bool) error {
+	if jsonOutput {
+		data, err := json.Marshal(view)
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+	fmt.Println(style("\n6PROJECT STATUS", "\x1b[1;36m"))
+	fmt.Printf("  Overall: %s\n", view.Overall)
+	if view.UpdatedAt != "" {
+		fmt.Printf("  Updated: %s\n", view.UpdatedAt)
+	}
+	fmt.Println(style("\n  SERVICES", "\x1b[36m"))
+	if len(view.Services) == 0 {
+		fmt.Println("    Service data unavailable.")
+	}
+	for _, service := range view.Services {
+		fmt.Printf("    %-28s %s\n", service.Name, statusLabel(service.Status))
+		for _, period := range []string{"7d", "30d", "90d"} {
+			metric, ok := service.Availability[period]
+			if !ok || metric.Checks == 0 || metric.Availability == nil || (metric.CoveragePct != nil && *metric.CoveragePct < 95) {
+				continue
+			}
+			coverage := ""
+			if metric.CoveragePct != nil {
+				coverage = fmt.Sprintf(" · %.1f%% coverage", *metric.CoveragePct)
+			}
+			fmt.Printf("      %s: %.2f%% (%d checks%s)\n", period, *metric.Availability, metric.Checks, coverage)
+		}
+	}
+	fmt.Println(style("\n  INCIDENTS / PAST INCIDENTS", "\x1b[36m"))
+	if len(view.Incidents) == 0 {
+		fmt.Println("    No incidents.")
+	}
+	for _, incident := range view.Incidents {
+		fmt.Printf("    %-32s %s", incident.Name, statusLabel(incident.Status))
+		if incident.StartedAt != "" {
+			fmt.Printf(" · started %s", incident.StartedAt)
+		}
+		fmt.Println()
+	}
+	if len(view.Maintenances) > 0 {
+		fmt.Println(style("\n  MAINTENANCE", "\x1b[36m"))
+		for _, item := range view.Maintenances {
+			fmt.Printf("    %s · %s", item.Name, item.Status)
+			if item.ScheduledStart != "" || item.ScheduledEnd != "" {
+				fmt.Printf(" · %s to %s", item.ScheduledStart, item.ScheduledEnd)
+			}
+			fmt.Println()
+		}
+	}
+	fmt.Printf("\n  Looking Glass: %s\n", view.LookingGlass)
+	if view.PersonalPOP != "" {
+		fmt.Printf("\n  Your POP: %s\n", view.PersonalPOP)
+	}
+	fmt.Println(style("\n  YOUR TUNNEL STATUS", "\x1b[36m"))
+	if view.PersonalTunnel.Type != "" {
+		fmt.Printf("    Type: %s\n", view.PersonalTunnel.Type)
+	}
+	if view.PersonalTunnel.Endpoint != "" {
+		fmt.Printf("    Endpoint: %s\n", view.PersonalTunnel.Endpoint)
+	}
+	fmt.Printf("    %s\n", view.PersonalTunnel.Status)
+	if view.PersonalTunnel.Detail != "" {
+		fmt.Printf("    %s\n", view.PersonalTunnel.Detail)
+	}
+	if view.PersonalTunnel.Output != "" {
+		fmt.Println(view.PersonalTunnel.Output)
+	}
+	fmt.Println(style("\n  YOUR BGP STATUS", "\x1b[36m"))
+	if view.PersonalBGP.ASN != "" {
+		fmt.Printf("    ASN: %s\n", view.PersonalBGP.ASN)
+	}
+	fmt.Printf("    %s\n", view.PersonalBGP.Status)
+	if view.PersonalBGP.Detail != "" {
+		fmt.Printf("    %s\n", view.PersonalBGP.Detail)
+	}
+	if view.PersonalBGP.Output != "" {
+		fmt.Println(view.PersonalBGP.Output)
+	}
+	fmt.Println(style("\n  YOUR VPN STATUS", "\x1b[36m"))
+	if view.PersonalVPN.Method != "" {
+		fmt.Printf("    Method: %s\n", view.PersonalVPN.Method)
+	}
+	fmt.Printf("    %s\n", view.PersonalVPN.Status)
+	if view.PersonalVPN.Detail != "" {
+		fmt.Printf("    %s\n", view.PersonalVPN.Detail)
+	}
+	if view.PersonalVPN.DownloadURL != "" {
+		fmt.Printf("    Configuration: %s\n", view.PersonalVPN.DownloadURL)
+	}
+	return nil
+}
+
+func vpnStatus(c *client.Client, jsonOutput bool) error {
+	data, _, err := c.Request("GET", "/vpn", nil)
+	if err != nil {
+		return err
+	}
+	var response struct {
+		Data struct {
+			Enabled     bool   `json:"enabled"`
+			Method      string `json:"method"`
+			DownloadURL string `json:"download_url"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return errors.New("invalid account VPN response")
+	}
+	result := map[string]string{"status": "Not enabled for this account"}
+	if response.Data.Enabled {
+		result["status"] = "Enabled"
+		result["method"] = response.Data.Method
+		if safeVPNLink(response.Data.DownloadURL) {
+			result["download_url"] = response.Data.DownloadURL
+		}
+	}
+	if jsonOutput {
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(encoded))
+		return nil
+	}
+	fmt.Println(style("VPN STATUS", "\x1b[1;36m"))
+	fmt.Printf("  %s\n", result["status"])
+	if result["method"] != "" {
+		fmt.Printf("  Method: %s\n", result["method"])
+	}
+	if result["download_url"] != "" {
+		fmt.Printf("  Configuration: %s\n", result["download_url"])
+	}
+	return nil
+}
+
 func auth(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: 6project auth login|logout|status")
@@ -259,6 +683,16 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 		help()
 		return nil
 	}
+	if args[0] == "status" {
+		if len(args) != 1 {
+			return errors.New("usage: 6project status")
+		}
+		view, err := loadStatus(c)
+		if err != nil {
+			return err
+		}
+		return printStatus(view, jsonOutput)
+	}
 	var method, path string
 	var body any
 	destructive := ""
@@ -267,8 +701,6 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 		method, path = "GET", "/overview"
 	case "actions":
 		method, path = "GET", "/actions"
-	case "status":
-		method, path = "GET", "/status"
 	case "tunnel":
 		if len(args) < 2 {
 			return errors.New("usage: tunnel show|status|create|endpoint|delete")
@@ -277,6 +709,9 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 		case "show":
 			method, path = "GET", "/tunnel"
 		case "status":
+			if len(args) != 2 {
+				return errors.New("usage: tunnel status")
+			}
 			method, path, body = "POST", "/tunnel/status", map[string]any{}
 		case "delete":
 			destructive = "Delete the active tunnel"
@@ -307,9 +742,14 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 		}
 	case "vpn":
 		if len(args) < 2 {
-			return errors.New("usage: vpn show|link|enable|disable")
+			return errors.New("usage: vpn show|status|link|enable|disable")
 		}
 		switch args[1] {
+		case "status":
+			if len(args) != 2 {
+				return errors.New("usage: vpn status")
+			}
+			return vpnStatus(c, jsonOutput)
 		case "show":
 			method, path = "GET", "/vpn"
 		case "link":
@@ -339,6 +779,9 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 		case "show":
 			method, path = "GET", "/bgp"
 		case "status", "routes":
+			if len(args) != 2 {
+				return fmt.Errorf("usage: bgp %s", args[1])
+			}
 			method, path, body = "POST", "/bgp/"+args[1], map[string]any{}
 		case "enable", "disable":
 			if args[1] == "disable" {
@@ -735,7 +1178,7 @@ func help() {
 	fmt.Println("  profile | status")
 	fmt.Println("  actions | globalping create|get")
 	fmt.Println("  tunnel show | status | create | endpoint | delete")
-	fmt.Println("  vpn show | link | enable | disable")
+	fmt.Println("  vpn show | status | link | enable | disable")
 	fmt.Println("  bgp show | status | routes | enable | disable | route-mode")
 	fmt.Println("  rdns list | add | delete")
 	fmt.Println("  rdns nameservers show | set --servers NS1,NS2[,NS3,NS4] | delete (pool /48 only)")

@@ -1,8 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"runtime/debug"
+	"strings"
 	"testing"
+
+	"github.com/MarcoDaa/6Project-CLI/internal/client"
 )
 
 func TestResolveVersionUsesLinkedOrModuleVersion(t *testing.T) {
@@ -17,6 +23,74 @@ func TestResolveVersionUsesLinkedOrModuleVersion(t *testing.T) {
 		if got := resolveVersion("dev", info); got != "dev" {
 			t.Fatalf("development version got %q, want dev", got)
 		}
+	}
+}
+
+func TestLoadStatusCombinesPublicAndPersonalServiceStatus(t *testing.T) {
+	var tunnelChecks, bgpChecks int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-6Project-Username") != "marco" || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("missing authenticated account headers")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/status":
+			_, _ = w.Write([]byte(`{"data":{"overall":{"status":"DEGRADED","generated_at":"2026-12-22T10:00:00Z"},"components":[{"name":"Website","status":"UP","order":1},{"name":"Dallas, Texas","status":"OPERATIONAL","order":2},{"name":"London, England","status":"DOWN","order":3}],"incidents":[{"name":"Dallas, Texas POP maintenance","status":"ONGOING"},{"name":"London, England transit down","status":"ONGOING"}],"maintenances":[],"bgp":{"failed_sessions":[{"pop":"London","session":"GLOBAL_TRANSIT_SECRET","state":"start"}]}}}`))
+		case "GET /api/v1/tunnel":
+			_, _ = w.Write([]byte(`{"data":{"tunnel_type":"GRE6","endpoint":"2001:db8::20","server_pop":"USA - Dallas"}}`))
+		case "POST /api/v1/tunnel/status":
+			tunnelChecks++
+			_, _ = w.Write([]byte(`{"data":{"command":"status","output":"personal tunnel up"}}`))
+		case "GET /api/v1/vpn":
+			_, _ = w.Write([]byte(`{"data":{"enabled":true,"method":"wireguard","download_url":"https://tb.de.6project.org/user-wg.zip"}}`))
+		case "GET /api/v1/bgp":
+			_, _ = w.Write([]byte(`{"data":{"asn":"AS208753","enabled":true}}`))
+		case "POST /api/v1/bgp/status":
+			bgpChecks++
+			_, _ = w.Write([]byte(`{"data":{"command":"status","output":"personal BGP established"}}`))
+		default:
+			t.Errorf("unexpected API call: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	c, err := client.New(server.URL, "marco", "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.HTTP = server.Client()
+	view, err := loadStatus(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tunnelChecks != 1 || bgpChecks != 1 {
+		t.Fatalf("personal checks called tunnel=%d bgp=%d, want 1 each", tunnelChecks, bgpChecks)
+	}
+	if view.PersonalTunnel.Status != "Checked on your assigned POP" || !strings.Contains(view.PersonalTunnel.Output, "personal tunnel up") {
+		t.Fatalf("unexpected personal tunnel status: %#v", view.PersonalTunnel)
+	}
+	if view.PersonalBGP.Status != "Checked on your assigned POP" || !strings.Contains(view.PersonalBGP.Output, "personal BGP established") {
+		t.Fatalf("unexpected personal BGP status: %#v", view.PersonalBGP)
+	}
+	if view.PersonalVPN.Status != "Enabled" || view.PersonalVPN.Method != "wireguard" || view.PersonalVPN.DownloadURL != "https://tb.de.6project.org/user-wg.zip" {
+		t.Fatalf("unexpected personal VPN status: %#v", view.PersonalVPN)
+	}
+	if view.PersonalPOP != "USA - Dallas" {
+		t.Fatalf("personal POP got %q, want Dallas", view.PersonalPOP)
+	}
+	if view.Overall != "Operational" || len(view.Services) != 1 || view.Services[0].Name != "Dallas, Texas" {
+		t.Fatalf("status was not filtered to the account POP: overall=%q services=%#v", view.Overall, view.Services)
+	}
+	if len(view.Incidents) != 1 || view.Incidents[0].Name != "Dallas, Texas POP maintenance" {
+		t.Fatalf("incidents were not filtered to the account POP: %#v", view.Incidents)
+	}
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "GLOBAL_TRANSIT_SECRET") || strings.Contains(string(encoded), "London") {
+		t.Fatal("status output leaked global BGP sessions or another POP's status")
 	}
 }
 

@@ -119,7 +119,7 @@ Run `6project help` for the built-in command summary.
 | Command | Purpose |
 | --- | --- |
 | `6project profile` | Account and service overview |
-| `6project status` | 6Project network status |
+| `6project status` | Public `/status` POP/services and incidents, plus your personal tunnel, BGP and VPN status |
 | `6project actions` | Show actions currently enabled by account state and token scopes |
 | `6project globalping create --target HOST --countries IT,DE [--limit N]` | Request a rate-limited GlobalPing measurement |
 | `6project globalping get MEASUREMENT_ID` | Poll a measurement owned by the current token |
@@ -129,6 +129,7 @@ Run `6project help` for the built-in command summary.
 | `6project tunnel endpoint --value ADDRESS` | Change an active tunnel endpoint |
 | `6project tunnel delete` | Delete the active tunnel |
 | `6project vpn show` | Show VPN state and available config metadata |
+| `6project vpn status` | Show only this account's VPN status and active configuration link |
 | `6project vpn link` | Print the active VPN configuration URL |
 | `6project vpn enable --method openvpn\|wireguard [--dns-provider PROVIDER]` | Create VPN access |
 | `6project vpn disable` | Disable VPN access |

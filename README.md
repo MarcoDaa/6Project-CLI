@@ -29,8 +29,9 @@
 - API capabilities and controlled GlobalPing measurements/results.
 - Username-bound API authentication using a token created in the user dashboard.
 - Safe defaults: HTTPS-only production API, no credential forwarding on redirects, bounded response size, request timeout, and per-operation idempotency keys.
-- Terminal banner and color-aware labels; `NO_COLOR` is respected. Output can be redirected without ANSI color codes.
-- No third-party Go runtime dependencies.
+- Responsive terminal design system built with Charmbracelet Lip Gloss, with TrueColor/ANSI profile detection and an ASCII fallback.
+- `NO_COLOR`, `TERM=dumb`, `6PROJECT_ASCII`, `6PROJECT_NO_BANNER`, `--plain`, `--no-color`, and `--no-banner` are supported. JSON and redirected output remain unstyled.
+- Delayed spinners appear only for operations that are still running; no artificial waits or progress percentages are added.
 
 ## Install
 
@@ -114,7 +115,7 @@ The CLI verifies the token and username against `/me` before saving credentials.
 
 ## Commands
 
-Run `6project help` for the built-in command summary.
+Run `6project help` for the built-in command summary, grouped by account, network, connectivity, routing, DNS, diagnostics, and system operations.
 
 | Command | Purpose |
 | --- | --- |
@@ -146,6 +147,45 @@ Run `6project help` for the built-in command summary.
 | `6project rdns nameservers delete` | Queue removal of the pool-owned /48 nameserver delegation |
 | `6project configure` | Guided setup: username, API URL, and hidden direct token entry |
 | `6project update` | Verify and install the latest checksum-verified GitHub release |
+
+On an interactive terminal, `6project status` shows the account's assigned POP, real monitoring metrics for the available 7d/30d/90d windows, POP services, incidents, maintenance, and personal tunnel/BGP/VPN/rDNS state. It intentionally hides the VPN configuration URL; run `6project vpn link` to retrieve it.
+
+Illustrative terminal output (test fixture, not a live monitor result):
+
+```text
+NETWORK OVERVIEW ───────────────────────────────────────────────────────────
+  ●  OPERATIONAL
+  Assigned POP      USA - Dallas, Texas
+  Updated           2026-12-22T20:20:53Z
+
+NETWORK HEALTH ─────────────────────────────────────────────────────────────
+  Availability ███████████████████▉  99.47% (7d)
+    Coverage 100.00%  ·  Checks 1515
+
+SERVICES ───────────────────────────────────────────────────────────────────
+  ●  Dallas, Texas  OPERATIONAL
+
+INCIDENTS ──────────────────────────────────────────────────────────────────
+  No active or recorded incidents for your POP
+
+MAINTENANCE ────────────────────────────────────────────────────────────────
+  No scheduled maintenance for your POP
+
+YOUR CONNECTIVITY ──────────────────────────────────────────────────────────
+  ◉  IPv6 tunnel      Configured
+    Type          GRE6
+  ○  BGP              Not enabled for this account
+      Your ASN: AS65000
+  ◉  WireGuard VPN    Enabled
+    Method        WireGuard
+      Run: 6project vpn link
+  ○  rDNS             No PTR records
+
+QUICK LINKS ────────────────────────────────────────────────────────────────
+  ↗  Looking Glass  https://lg.6project.org
+```
+
+Use `--no-banner` to hide the optional identity header, `--no-color` or `--plain` to disable color, and `NO_COLOR=1` for the standard environment-variable behavior.
 
 All write operations require their matching API scope. API-side eligibility checks still apply. Routed /48 nameserver delegation is available only for an active 6Project pool-owned /48; customer-owned Bring Your Space prefixes remain excluded and must be managed by their holder. Routed Prefix ordering, payment and transport workflows remain dashboard-only.
 
@@ -193,6 +233,7 @@ The CLI does not make the API invulnerable. Report suspected vulnerabilities pri
 ```sh
 go test ./...
 go vet ./...
+go test -race ./...
 go build -trimpath ./cmd/6project
 GOOS=linux GOARCH=amd64 go build -trimpath -o /tmp/6project-linux ./cmd/6project
 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/6project-macos ./cmd/6project

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/MarcoDaa/6Project-CLI/internal/config"
+	"github.com/MarcoDaa/6Project-CLI/internal/ui"
+	"golang.org/x/term"
 )
 
 const releaseAPI = "https://api.github.com/repos/MarcoDaa/6Project-CLI/releases/latest"
@@ -179,13 +181,14 @@ func getAsset(url string, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func Install(current string) error {
+func Install(current string, plain ...bool) error {
+	noColor := len(plain) > 0 && plain[0]
 	r, err := fetchRelease()
 	if err != nil {
 		return err
 	}
 	if !newer(r.Tag, current) {
-		fmt.Printf("6Project CLI is up to date (%s).\n", current)
+		printUpdateMessage("success", fmt.Sprintf("6Project CLI is up to date (%s).", current), noColor)
 		return nil
 	}
 	var binURL, checksumURL string
@@ -262,8 +265,20 @@ func Install(current string) error {
 		os.Remove(tmpPath)
 		return fmt.Errorf("verified update staged but atomic replacement failed: %w", err)
 	}
-	fmt.Printf("Updated 6Project CLI to %s.\n", r.Tag)
+	printUpdateMessage("success", fmt.Sprintf("Updated 6Project CLI to %s.", r.Tag), noColor)
 	return nil
+}
+
+func printUpdateMessage(kind, message string, forceNoColor bool) {
+	fd := int(os.Stdout.Fd())
+	interactive := term.IsTerminal(fd)
+	if !interactive {
+		fmt.Println(message)
+		return
+	}
+	noColor := forceNoColor || os.Getenv("NO_COLOR") != "" || strings.EqualFold(os.Getenv("TERM"), "dumb")
+	theme := ui.New(os.Stdout, ui.Options{Interactive: true, Color: !noColor, Unicode: !strings.EqualFold(os.Getenv("TERM"), "dumb") && os.Getenv("6PROJECT_ASCII") == ""})
+	fmt.Fprintf(os.Stdout, "%s %s\n", theme.Style(kind, theme.Glyph("✓", "ok")), ui.SanitizeText(message))
 }
 
 func validBinary(data []byte) bool {

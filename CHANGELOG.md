@@ -1,19 +1,11 @@
 # Changelog
 
-## v0.1.4
-
-- Detect the tagged module version for `go install`, preventing false update notices and making version comparisons accurate.
-
-## v0.1.3
-
-- Use the README's current ASCII logo in the terminal banner.
-- Show the update notice before help output when `6project` or `6project help` is run interactively.
-
-## v0.1.2
-
-- Simplify `6project configure`: paste the API token directly into a hidden prompt, with no temporary token file required.
-
 ## v0.1.1
+
+- Add a responsive Lip Gloss terminal design system with adaptive color, Unicode/ASCII fallbacks, grouped help, structured API output, and a POP-scoped network status dashboard.
+- Sanitize human-readable API data to remove terminal control sequences and redact credential-shaped fields; leave JSON output unmodified.
+- Add `--plain`, `--no-color`, and `--no-banner`, plus delayed spinners without artificial progress.
+- Show interactive rDNS state and keep VPN configuration URLs behind the dedicated `vpn link` command in the status summary.
 
 - Run CI tests natively on Linux and Windows and cross-compile both macOS architectures on Linux, avoiding dependence on the GitHub macOS runner queue.
 

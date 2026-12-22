@@ -1,0 +1,30 @@
+NETWORK OVERVIEW ───────────────────────────────────────────────────────────
+  ●  OPERATIONAL
+  Assigned POP      USA - Dallas, Texas
+  Updated           2026-12-22T20:20:53Z
+
+NETWORK HEALTH ─────────────────────────────────────────────────────────────
+  Availability ███████████████████▉  99.47% (7d)
+    Coverage 100.00%  ·  Checks 1515
+
+SERVICES ───────────────────────────────────────────────────────────────────
+  ●  Dallas, Texas  OPERATIONAL
+
+INCIDENTS ──────────────────────────────────────────────────────────────────
+  No active or recorded incidents for your POP
+
+MAINTENANCE ────────────────────────────────────────────────────────────────
+  No scheduled maintenance for your POP
+
+YOUR CONNECTIVITY ──────────────────────────────────────────────────────────
+  ◉  IPv6 tunnel      Configured
+    Type          GRE6
+  ○  BGP              Not enabled for this account
+      Your ASN: AS65000
+  ◉  WireGuard VPN    Enabled
+    Method        WireGuard
+      Run: 6project vpn link
+  ○  rDNS             No PTR records
+
+QUICK LINKS ────────────────────────────────────────────────────────────────
+  ↗  Looking Glass  https://lg.6project.org

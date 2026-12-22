@@ -18,6 +18,7 @@ import (
 
 	"github.com/MarcoDaa/6Project-CLI/internal/client"
 	"github.com/MarcoDaa/6Project-CLI/internal/config"
+	"github.com/MarcoDaa/6Project-CLI/internal/ui"
 	"github.com/MarcoDaa/6Project-CLI/internal/updater"
 )
 
@@ -25,6 +26,9 @@ const defaultAPI = "https://api.6project.org/api/v1"
 const defaultAPIHost = "https://api.6project.org"
 
 var version = "dev"
+var cliUI *ui.Theme
+var bannerEnabled = true
+var cliJSONOutput bool
 
 func init() {
 	version = resolveVersion(version, buildInfo())
@@ -44,7 +48,13 @@ func resolveVersion(linked string, info *debug.BuildInfo) string {
 
 func main() {
 	if err := execute(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, style("error", "\x1b[31m"), err)
+		message := err.Error()
+		prefix := style("error", "\x1b[31m")
+		if cliUI != nil && cliUI.Enabled() {
+			message = ui.SanitizeText(message)
+			prefix = style("✗", "\x1b[31m")
+		}
+		fmt.Fprintln(os.Stderr, prefix, message)
 		os.Exit(1)
 	}
 }
@@ -52,34 +62,57 @@ func main() {
 func execute(args []string) error {
 	jsonOutput := false
 	yes := false
+	plainOutput := false
+	noColor := false
+	noBanner := os.Getenv("6PROJECT_NO_BANNER") != ""
 	filtered := make([]string, 0, len(args))
 	for _, arg := range args {
 		if arg == "--json" {
 			jsonOutput = true
 		} else if arg == "--yes" {
 			yes = true
+		} else if arg == "--plain" {
+			plainOutput = true
+		} else if arg == "--no-color" {
+			noColor = true
+		} else if arg == "--no-banner" {
+			noBanner = true
 		} else {
 			filtered = append(filtered, arg)
 		}
 	}
 	args = filtered
+	cliJSONOutput = jsonOutput
+	if os.Getenv("NO_COLOR") != "" || strings.EqualFold(os.Getenv("TERM"), "dumb") {
+		noColor = true
+	}
+	interactive := isTerminal()
+	cliUI = ui.New(os.Stdout, ui.Options{Interactive: interactive && !jsonOutput, Color: interactive && !jsonOutput && !plainOutput && !noColor, Unicode: interactive && !jsonOutput && !strings.EqualFold(os.Getenv("TERM"), "dumb") && os.Getenv("6PROJECT_ASCII") == "", Width: 0})
+	bannerEnabled = !noBanner && !jsonOutput
 	showUpdateNotice()
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		help()
 		return nil
 	}
 	if args[0] == "--version" || args[0] == "version" {
-		fmt.Println("6project " + version)
+		fmt.Println(style("6project "+version, "\x1b[1;36m"))
 		return nil
+	}
+	if interactive && !jsonOutput && bannerEnabled {
+		banner()
 	}
 	if args[0] == "configure" {
 		return configure()
 	}
 	if args[0] == "update" {
-		return updater.Install(version)
-	}
-	if isTerminal() && !jsonOutput && os.Getenv("6PROJECT_NO_BANNER") == "" {
-		banner()
+		if interactive && !jsonOutput {
+			_, _, err := withSpinner("Checking release, verifying checksums and staging update", func() ([]byte, int, error) {
+				err := updater.Install(version, cliUI == nil || !cliUI.Color || jsonOutput)
+				return nil, 200, err
+			})
+			return err
+		}
+		return updater.Install(version, cliUI == nil || !cliUI.Color || jsonOutput)
 	}
 	if args[0] == "auth" {
 		return auth(args[1:])
@@ -107,6 +140,7 @@ func configure() error {
 	}
 	reader := bufio.NewReader(os.Stdin)
 	read := func(label, fallback string) (string, error) {
+		label = style(label, "\x1b[36m")
 		if fallback != "" {
 			fmt.Printf("%s [%s]: ", label, fallback)
 		} else {
@@ -155,7 +189,7 @@ func configure() error {
 		return err
 	}
 	checkpoint(1, 3, "API URL and username validated")
-	data, _, err := c.Request("GET", "/me", nil)
+	data, _, err := requestWithFeedback(c, "GET", "/me", nil, "Verifying account and token", false)
 	if err != nil {
 		return fmt.Errorf("credential verification failed: %w", err)
 	}
@@ -172,7 +206,7 @@ func configure() error {
 		return err
 	}
 	checkpoint(3, 3, "Configuration saved for the current OS user")
-	fmt.Printf("Configuration verified and saved for %s. You can now run `6project profile`.\n", username)
+	printSuccess(fmt.Sprintf("Configuration verified and saved for %s. You can now run `6project profile`.", username))
 	return nil
 }
 
@@ -231,19 +265,20 @@ type personalVPNStatus struct {
 }
 
 type statusView struct {
-	Overall        string               `json:"overall"`
-	UpdatedAt      string               `json:"updated_at,omitempty"`
-	Services       []statusService      `json:"services"`
-	Incidents      []statusIncident     `json:"incidents"`
-	Maintenances   []statusMaintenance  `json:"maintenances"`
-	LookingGlass   string               `json:"looking_glass"`
-	PersonalPOP    string               `json:"personal_pop,omitempty"`
-	PersonalTunnel personalTunnelStatus `json:"personal_tunnel"`
-	PersonalBGP    personalBGPStatus    `json:"personal_bgp"`
-	PersonalVPN    personalVPNStatus    `json:"personal_vpn"`
+	Overall        string                `json:"overall"`
+	UpdatedAt      string                `json:"updated_at,omitempty"`
+	Services       []statusService       `json:"services"`
+	Incidents      []statusIncident      `json:"incidents"`
+	Maintenances   []statusMaintenance   `json:"maintenances"`
+	LookingGlass   string                `json:"looking_glass"`
+	PersonalPOP    string                `json:"personal_pop,omitempty"`
+	PersonalTunnel personalTunnelStatus  `json:"personal_tunnel"`
+	PersonalBGP    personalBGPStatus     `json:"personal_bgp"`
+	PersonalVPN    personalVPNStatus     `json:"personal_vpn"`
+	PersonalRDNS   personalServiceStatus `json:"-"`
 }
 
-func loadStatus(c *client.Client) (statusView, error) {
+func loadStatus(c *client.Client, includeRDNS ...bool) (statusView, error) {
 	var view statusView
 	data, _, err := c.Request("GET", "/status", nil)
 	if err != nil {
@@ -333,6 +368,30 @@ func loadStatus(c *client.Client) (statusView, error) {
 		view.Services = nil
 		view.Incidents = nil
 		view.Maintenances = nil
+	}
+	if len(includeRDNS) > 0 && includeRDNS[0] {
+		rdnsData, _, rdnsErr := c.Request("GET", "/rdns", nil)
+		if rdnsErr != nil {
+			view.PersonalRDNS = personalServiceStatus{Status: "Unavailable", Detail: rdnsErr.Error()}
+		} else {
+			var rdnsResponse struct {
+				Data json.RawMessage `json:"data"`
+			}
+			if err := json.Unmarshal(rdnsData, &rdnsResponse); err != nil {
+				view.PersonalRDNS = personalServiceStatus{Status: "Unavailable", Detail: "invalid account rDNS response"}
+			} else {
+				var records []json.RawMessage
+				if err := json.Unmarshal(rdnsResponse.Data, &records); err == nil {
+					if len(records) == 0 {
+						view.PersonalRDNS = personalServiceStatus{Status: "No PTR records"}
+					} else {
+						view.PersonalRDNS = personalServiceStatus{Status: "Configured", Detail: fmt.Sprintf("%d PTR records", len(records))}
+					}
+				} else {
+					view.PersonalRDNS = personalServiceStatus{Status: "Unavailable", Detail: "unrecognized account rDNS response"}
+				}
+			}
+		}
 	}
 
 	vpnData, _, vpnErr := c.Request("GET", "/vpn", nil)
@@ -471,6 +530,28 @@ func printStatus(view statusView, jsonOutput bool) error {
 		fmt.Println(string(data))
 		return nil
 	}
+	if cliUI != nil && cliUI.Enabled() {
+		data := ui.StatusData{Overall: ui.SanitizeText(view.Overall), UpdatedAt: ui.SanitizeText(view.UpdatedAt), POP: ui.SanitizeText(view.PersonalPOP), LookingGlass: view.LookingGlass}
+		for _, service := range view.Services {
+			converted := ui.Service{Name: ui.SanitizeText(service.Name), Status: ui.SanitizeText(statusLabel(service.Status)), Availability: map[string]ui.Metric{}}
+			for period, metric := range service.Availability {
+				converted.Availability[period] = ui.Metric{Availability: metric.Availability, Checks: metric.Checks, CoveragePct: metric.CoveragePct}
+			}
+			data.Services = append(data.Services, converted)
+		}
+		for _, incident := range view.Incidents {
+			data.Incidents = append(data.Incidents, ui.Incident{Name: ui.SanitizeText(incident.Name), Status: ui.SanitizeText(statusLabel(incident.Status)), StartedAt: ui.SanitizeText(incident.StartedAt), UpdatedAt: ui.SanitizeText(incident.UpdatedAt)})
+		}
+		for _, item := range view.Maintenances {
+			data.Maintenances = append(data.Maintenances, ui.Maintenance{Name: ui.SanitizeText(item.Name), Status: ui.SanitizeText(item.Status), ScheduledStart: ui.SanitizeText(item.ScheduledStart), ScheduledEnd: ui.SanitizeText(item.ScheduledEnd)})
+		}
+		data.Tunnel = ui.Personal{Status: ui.SanitizeText(view.PersonalTunnel.Status), Detail: ui.SanitizeText(view.PersonalTunnel.Detail), Output: ui.SanitizeText(view.PersonalTunnel.Output), Type: ui.SanitizeText(view.PersonalTunnel.Type), Endpoint: ui.SanitizeText(view.PersonalTunnel.Endpoint)}
+		data.BGP = ui.Personal{Status: ui.SanitizeText(view.PersonalBGP.Status), Detail: ui.SanitizeText(view.PersonalBGP.Detail), Output: ui.SanitizeText(view.PersonalBGP.Output), ASN: ui.SanitizeText(view.PersonalBGP.ASN)}
+		data.VPN = ui.Personal{Status: ui.SanitizeText(view.PersonalVPN.Status), Detail: ui.SanitizeText(view.PersonalVPN.Detail), Method: ui.SanitizeText(view.PersonalVPN.Method)}
+		data.RDNS = ui.Personal{Status: ui.SanitizeText(view.PersonalRDNS.Status), Detail: ui.SanitizeText(view.PersonalRDNS.Detail)}
+		cliUI.RenderStatus(data)
+		return nil
+	}
 	fmt.Println(style("\n6PROJECT STATUS", "\x1b[1;36m"))
 	fmt.Printf("  Overall: %s\n", view.Overall)
 	if view.UpdatedAt != "" {
@@ -559,7 +640,7 @@ func printStatus(view statusView, jsonOutput bool) error {
 }
 
 func vpnStatus(c *client.Client, jsonOutput bool) error {
-	data, _, err := c.Request("GET", "/vpn", nil)
+	data, _, err := requestWithFeedback(c, "GET", "/vpn", nil, "Retrieving VPN state", jsonOutput)
 	if err != nil {
 		return err
 	}
@@ -589,6 +670,18 @@ func vpnStatus(c *client.Client, jsonOutput bool) error {
 		fmt.Println(string(encoded))
 		return nil
 	}
+	if cliUI != nil && cliUI.Enabled() {
+		cliUI.Header("VPN status", "")
+		_, state := cliUI.StatusMark(result["status"])
+		fmt.Fprintf(os.Stdout, "  %s\n", state)
+		if result["method"] != "" {
+			cliUI.KeyValue("Method", result["method"])
+		}
+		if result["download_url"] != "" {
+			cliUI.KeyValue("Configuration", result["download_url"])
+		}
+		return nil
+	}
 	fmt.Println(style("VPN STATUS", "\x1b[1;36m"))
 	fmt.Printf("  %s\n", result["status"])
 	if result["method"] != "" {
@@ -609,14 +702,20 @@ func auth(args []string) error {
 		if err := config.Clear(); err != nil {
 			return err
 		}
-		fmt.Println("Local API credentials removed.")
+		printSuccess("Local API credentials removed.")
 		return nil
 	case "status":
 		c, err := config.Load()
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Authenticated username: %s\nAPI: %s\n", c.Username, c.APIURL)
+		if cliUI != nil && cliUI.Enabled() {
+			cliUI.Header("Authentication", "")
+			cliUI.KeyValue("Username", c.Username)
+			cliUI.KeyValue("API", c.APIURL)
+		} else {
+			fmt.Printf("Authenticated username: %s\nAPI: %s\n", c.Username, c.APIURL)
+		}
 		return nil
 	case "login":
 		fs := flag.NewFlagSet("auth login", flag.ContinueOnError)
@@ -652,7 +751,7 @@ func auth(args []string) error {
 		if err != nil {
 			return err
 		}
-		body, _, err := c.Request("GET", "/me", nil)
+		body, _, err := requestWithFeedback(c, "GET", "/me", nil, "Verifying account and token", false)
 		if err != nil {
 			return fmt.Errorf("credential verification failed: %w", err)
 		}
@@ -667,7 +766,7 @@ func auth(args []string) error {
 		if err := config.Save(config.Config{Username: *username, Token: token, APIURL: strings.TrimRight(*apiURL, "/")}); err != nil {
 			return err
 		}
-		fmt.Printf("Signed in as %s. Credentials stored in the current user's config directory.\n", *username)
+		printSuccess(fmt.Sprintf("Signed in as %s. Credentials stored in the current user's config directory.", *username))
 		return nil
 	default:
 		return errors.New("usage: 6project auth login|logout|status")
@@ -683,7 +782,16 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 		if len(args) != 1 {
 			return errors.New("usage: 6project status")
 		}
-		view, err := loadStatus(c)
+		var view statusView
+		var err error
+		if isTerminal() && !jsonOutput {
+			_, _, err = withSpinner("Retrieving your POP, monitoring and service status", func() ([]byte, int, error) {
+				view, err = loadStatus(c, cliUI != nil && cliUI.Enabled() && !jsonOutput)
+				return nil, 200, err
+			})
+		} else {
+			view, err = loadStatus(c, cliUI != nil && cliUI.Enabled() && !jsonOutput)
+		}
 		if err != nil {
 			return err
 		}
@@ -884,17 +992,14 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 		return errors.New("unknown command; run `6project help`")
 	}
 	if destructive != "" && !confirm(destructive, yes) {
-		fmt.Println("Cancelled; no API request was sent.")
+		printInfo("Cancelled; no API request was sent.")
 		return nil
 	}
-	var data []byte
-	var status int
-	var err error
-	if method == "POST" && isTerminal() && !jsonOutput {
-		data, status, err = withSpinner("Submitting request to 6Project API", func() ([]byte, int, error) { return c.Request(method, path, body) })
-	} else {
-		data, status, err = c.Request(method, path, body)
+	label := "Retrieving data from 6Project API"
+	if method == "POST" {
+		label = "Submitting request to 6Project API"
 	}
+	data, status, err := requestWithFeedback(c, method, path, body, label, jsonOutput)
 	if err != nil {
 		return err
 	}
@@ -903,7 +1008,7 @@ func command(c *client.Client, args []string, jsonOutput, yes bool) error {
 			checkpoint(1, 2, "API authentication, account binding, and scope accepted")
 			checkpoint(2, 2, fmt.Sprintf("Server returned HTTP %d; response below is authoritative", status))
 			if status == 202 {
-				fmt.Println("  Note: HTTP 202 means accepted; verify final service state in the returned data or dashboard.")
+				printWarning("HTTP 202 means accepted; verify final service state in the returned data or dashboard.")
 			}
 		} else {
 			checkpoint(1, 1, fmt.Sprintf("Authenticated API response received (HTTP %d)", status))
@@ -973,6 +1078,10 @@ func printResponse(data []byte, args []string, jsonOutput bool) error {
 	title := strings.ToUpper(args[0])
 	if len(args) > 1 {
 		title += " / " + strings.ToUpper(args[1])
+	}
+	if cliUI != nil && cliUI.Enabled() {
+		cliUI.RenderResponse(title, ui.SanitizeValue(parsed))
+		return nil
 	}
 	fmt.Println(style("\n"+title, "\x1b[1;36m"))
 	if m, ok := parsed.(map[string]any); ok {
@@ -1113,14 +1222,59 @@ func safeVPNLink(raw string) bool {
 }
 
 func style(text, code string) string {
+	if cliJSONOutput {
+		return text
+	}
+	if cliUI != nil && cliUI.Enabled() {
+		kind := "primary"
+		switch {
+		case strings.Contains(code, "31"):
+			kind = "error"
+		case strings.Contains(code, "33"):
+			kind = "warning"
+		case strings.Contains(code, "32"):
+			kind = "success"
+		case strings.Contains(code, "36"):
+			kind = "secondary"
+		}
+		return cliUI.Style(kind, text)
+	}
 	if os.Getenv("NO_COLOR") != "" || !isTerminal() {
 		return text
 	}
 	return code + text + "\x1b[0m"
 }
 
+func printSuccess(message string) {
+	if cliUI != nil && cliUI.Enabled() {
+		fmt.Fprintf(os.Stdout, "%s %s\n", cliUI.Style("success", cliUI.Glyph("✓", "ok")), ui.SanitizeText(message))
+		return
+	}
+	fmt.Println(message)
+}
+
+func printWarning(message string) {
+	if cliUI != nil && cliUI.Enabled() {
+		fmt.Fprintf(os.Stdout, "%s %s\n", cliUI.Style("warning", cliUI.Glyph("▲", "!")), ui.SanitizeText(message))
+		return
+	}
+	fmt.Println("  Note: " + message)
+}
+
+func printInfo(message string) {
+	if cliUI != nil && cliUI.Enabled() {
+		fmt.Fprintf(os.Stdout, "%s %s\n", cliUI.Style("secondary", cliUI.Glyph("◆", "*")), ui.SanitizeText(message))
+		return
+	}
+	fmt.Println(message)
+}
+
 func checkpoint(step, total int, label string) {
 	mark := fmt.Sprintf("[%d/%d]", step, total)
+	if cliUI != nil && cliUI.Enabled() {
+		fmt.Fprintf(os.Stdout, "%s %s\n", cliUI.Style("success", cliUI.Glyph("✓", "ok")), cliUI.Style("muted", mark)+" "+ui.SanitizeText(label))
+		return
+	}
 	fmt.Printf("%s %s\n", style(mark, "\x1b[1;32m"), label)
 }
 
@@ -1142,13 +1296,23 @@ func withSpinner(label string, operation func() ([]byte, int, error)) ([]byte, i
 	go func() {
 		defer close(stopped)
 		frames := []string{"|", "/", "-", "\\"}
+		if cliUI != nil && cliUI.Unicode {
+			frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+		}
+		timer := time.NewTimer(140 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return
+		case <-timer.C:
+		}
 		for i := 0; ; i++ {
 			select {
 			case <-done:
-				fmt.Fprint(os.Stderr, "\r\033[2K")
+				fmt.Fprint(os.Stderr, "\r\033[K")
 				return
 			case <-time.After(110 * time.Millisecond):
-				fmt.Fprintf(os.Stderr, "\r%s %s", style(frames[i%len(frames)], "\x1b[36m"), label)
+				fmt.Fprintf(os.Stderr, "\r%s %s", style(frames[i%len(frames)], "\x1b[36m"), ui.SanitizeText(label))
 			}
 		}
 	}()
@@ -1158,12 +1322,25 @@ func withSpinner(label string, operation func() ([]byte, int, error)) ([]byte, i
 	return data, status, err
 }
 
+func requestWithFeedback(c *client.Client, method, path string, body any, label string, jsonOutput bool) ([]byte, int, error) {
+	if isTerminal() && !jsonOutput {
+		return withSpinner(label, func() ([]byte, int, error) { return c.Request(method, path, body) })
+	}
+	return c.Request(method, path, body)
+}
+
 func isTerminal() bool {
 	info, err := os.Stdout.Stat()
 	return err == nil && (info.Mode()&os.ModeCharDevice) != 0
 }
 func help() {
-	banner()
+	if cliUI != nil && cliUI.Enabled() {
+		cliUI.Help(version, currentLogo(), bannerEnabled)
+		return
+	}
+	if bannerEnabled {
+		banner()
+	}
 	fmt.Println(style("6Project CLI", "\x1b[1;36m"), "— account and network controls from your terminal")
 	fmt.Println("Website: https://6project.org")
 	fmt.Println("\nCommands:")
@@ -1185,15 +1362,23 @@ func help() {
 }
 
 func banner() {
-	logo := `      _____ ____               _           __     _   __     __                      __
-     / ___// __ \_________    (_)__  _____/ /_   / | / /__  / /__      ______  _____/ /_______
-    / __ \/ /_/ / ___/ __ \  / / _ \/ ___/ __/  /  |/ / _ \/ __/ | /| / / __ \/ ___/ //_/ ___/
-   / /_/ / ____/ /  / /_/ / / /  __/ /__/ /_   / /|  /  __/ /_ | |/ |/ / /_/ / /  / ,< (__  )
-   \____/_/   /_/   \____/_/ /\___/\___/\__/  /_/ |_/\___/\__/ |__/|__/\____/_/  /_/|_/____/
-                        /___/`
+	logo := currentLogo()
+	if cliUI != nil && cliUI.Enabled() {
+		cliUI.Banner(logo, version, "AS208753")
+		return
+	}
 	if isTerminal() {
 		fmt.Println(style(logo, "\x1b[1;36m"))
 	} else {
 		fmt.Println(logo)
 	}
+}
+
+func currentLogo() string {
+	return `      _____ ____               _           __     _   __     __                      __
+     / ___// __ \_________    (_)__  _____/ /_   / | / /__  / /__      ______  _____/ /_______
+    / __ \/ /_/ / ___/ __ \  / / _ \/ ___/ __/  /  |/ / _ \/ __/ | /| / / __ \/ ___/ //_/ ___/
+   / /_/ / ____/ /  / /_/ / / /  __/ /__/ /_   / /|  /  __/ /_ | |/ |/ / /_/ / /  / ,< (__  )
+   \____/_/   /_/   \____/_/ /\___/\___/\__/  /_/ |_/\___/\__/ |__/|__/\____/_/  /_/|_/____/
+                        /___/`
 }

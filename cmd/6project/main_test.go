@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MarcoDaa/6Project-CLI/internal/client"
+	"github.com/MarcoDaa/6Project-CLI/internal/ui"
 )
 
 func TestResolveVersionUsesLinkedOrModuleVersion(t *testing.T) {
@@ -27,6 +28,40 @@ func TestResolveVersionUsesLinkedOrModuleVersion(t *testing.T) {
 		if got := resolveVersion("dev", info); got != "dev" {
 			t.Fatalf("development version got %q, want dev", got)
 		}
+	}
+}
+
+func TestStatusJSONShapeRemainsMachineReadableAndOmitsUIOnlyRDNS(t *testing.T) {
+	view := statusView{Overall: "Operational", PersonalRDNS: personalServiceStatus{Status: "Configured", Detail: "1 PTR record"}}
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "personal_rdns") || strings.Contains(string(encoded), "PTR record") {
+		t.Fatalf("human-only rDNS field changed JSON status payload: %s", encoded)
+	}
+}
+
+func TestInteractiveStatusHidesVPNURLAndDisplaysLinkCommand(t *testing.T) {
+	var out strings.Builder
+	oldUI := cliUI
+	cliUI = ui.New(&out, ui.Options{Interactive: true, Color: false, Unicode: false, Width: 80})
+	t.Cleanup(func() { cliUI = oldUI })
+	view := statusView{
+		Overall: "Operational", PersonalPOP: "USA - Dallas", LookingGlass: "https://lg.6project.org",
+		PersonalTunnel: personalTunnelStatus{personalServiceStatus: personalServiceStatus{Status: "Configured"}, Type: "GRE6"},
+		PersonalBGP:    personalBGPStatus{Status: "Not enabled for this account", ASN: "AS65000"},
+		PersonalVPN:    personalVPNStatus{personalServiceStatus: personalServiceStatus{Status: "Enabled"}, Method: "WireGuard", DownloadURL: "https://tb.de.6project.org/secret-profile.zip"},
+		PersonalRDNS:   personalServiceStatus{Status: "No PTR records"},
+	}
+	if err := printStatus(view, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "secret-profile.zip") {
+		t.Fatal("interactive status exposed the personal VPN download URL")
+	}
+	if !strings.Contains(out.String(), "6project vpn link") {
+		t.Fatal("interactive status does not direct the user to the dedicated VPN link command")
 	}
 }
 

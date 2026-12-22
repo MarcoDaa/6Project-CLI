@@ -38,7 +38,10 @@ func TestStatusGolden80Columns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimRight(out.String(), "\n") != strings.TrimRight(string(want), "\n") {
+	normalizeLines := func(value string) string {
+		return strings.TrimRight(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
+	}
+	if normalizeLines(out.String()) != normalizeLines(string(want)) {
 		t.Fatalf("status output changed from golden\n--- got ---\n%s\n--- want ---\n%s", out.String(), want)
 	}
 }

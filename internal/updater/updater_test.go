@@ -26,6 +26,7 @@ func TestVersionComparison(t *testing.T) {
 func TestCheckKeepsAnnouncingCachedUpdateOnEveryInvocation(t *testing.T) {
 	configHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("APPDATA", configHome)
 	cacheDir := filepath.Join(configHome, "6project")
 	if err := os.MkdirAll(cacheDir, 0700); err != nil {
 		t.Fatal(err)

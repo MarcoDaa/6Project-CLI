@@ -1,0 +1,6 @@
+/6project
+/6project.exe
+/dist/
+*.test
+*.out
+.DS_Store

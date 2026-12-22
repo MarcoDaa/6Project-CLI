@@ -1,0 +1,44 @@
+package updater
+
+import (
+	"runtime"
+	"testing"
+)
+
+func TestVersionComparison(t *testing.T) {
+	cases := []struct {
+		latest, current string
+		want            bool
+	}{
+		{"v1.2.0", "v1.1.9", true}, {"v1.2.0", "v1.2.0", false}, {"v1.2.1", "v1.2.0", true}, {"v0.9.9", "v1.0.0", false}, {"v1.0.0", "dev", true},
+	}
+	for _, tc := range cases {
+		if got := newer(tc.latest, tc.current); got != tc.want {
+			t.Errorf("newer(%q,%q)=%v want %v", tc.latest, tc.current, got, tc.want)
+		}
+	}
+}
+
+func TestBinaryFormatValidation(t *testing.T) {
+	var valid []byte
+	switch runtime.GOOS {
+	case "linux":
+		valid = []byte("\x7fELFtest")
+	case "windows":
+		valid = []byte("MZtest")
+	case "darwin":
+		valid = []byte{0xcf, 0xfa, 0xed, 0xfe, 1}
+	}
+	if !validBinary(valid) {
+		t.Fatal("valid platform binary should be accepted")
+	}
+	if validBinary([]byte("not a binary")) {
+		t.Fatal("invalid binary should be rejected")
+	}
+}
+
+func TestPlatformAssetNames(t *testing.T) {
+	if name := platformAsset(); name == "" || name[:9] != "6project-" {
+		t.Fatalf("unexpected platform asset: %q", name)
+	}
+}
